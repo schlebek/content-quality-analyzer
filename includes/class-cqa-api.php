@@ -24,15 +24,27 @@ class CQA_API {
 	}
 
 	private function call( string $prompt, int $max_tokens = 4096, float $temp = 0.2 ): array {
+		$is_pro = stripos( $this->model, 'pro' ) !== false;
+
+		$gen_config = array(
+			'temperature'      => $temp,
+			'maxOutputTokens'  => $max_tokens,
+			'responseMimeType' => 'application/json',
+		);
+
+		if ( $is_pro ) {
+			// Pro models cannot run with thinking disabled (budget 0 is rejected).
+			// Reserve extra room so thinking tokens do not truncate the JSON answer.
+			$gen_config['maxOutputTokens'] = $max_tokens + 8192;
+		} else {
+			$gen_config['thinkingConfig'] = array( 'thinkingBudget' => 0 );
+		}
+
 		$resp = wp_remote_post( $this->url(), array(
 			'headers' => array( 'Content-Type' => 'application/json' ),
 			'body'    => wp_json_encode( array(
 				'contents'         => array( array( 'parts' => array( array( 'text' => $prompt ) ) ) ),
-				'generationConfig' => array(
-					'temperature'    => $temp,
-					'maxOutputTokens' => $max_tokens,
-					'thinkingConfig' => array( 'thinkingBudget' => 0 ),
-				),
+				'generationConfig' => $gen_config,
 			) ),
 			'timeout' => 120,
 		) );
@@ -52,8 +64,8 @@ class CQA_API {
 		// Track cost
 		if ( isset( $data['usageMetadata'] ) ) {
 			$in     = (int) ( $data['usageMetadata']['promptTokenCount']     ?? 0 );
-			$out    = (int) ( $data['usageMetadata']['candidatesTokenCount'] ?? 0 );
-			$is_pro = stripos( $this->model, 'pro' ) !== false;
+			$out    = (int) ( $data['usageMetadata']['candidatesTokenCount'] ?? 0 )
+			        + (int) ( $data['usageMetadata']['thoughtsTokenCount']   ?? 0 );
 			$cost   = ( $in / 1e6 ) * ( $is_pro ? 1.25 : 0.075 )
 			        + ( $out / 1e6 ) * ( $is_pro ? 5.0  : 0.30 );
 			update_option( 'cqa_api_total_cost', (float) get_option( 'cqa_api_total_cost', 0.0 ) + $cost );
@@ -81,6 +93,18 @@ class CQA_API {
 		$parsed   = json_decode( $json_str, true );
 
 		if ( ! $parsed ) {
+			if ( ! empty( $data['promptFeedback']['blockReason'] ) ) {
+				return array( 'error' => 'API: request blocked (' . sanitize_text_field( $data['promptFeedback']['blockReason'] ) . ').' );
+			}
+
+			$finish = (string) ( $data['candidates'][0]['finishReason'] ?? '' );
+			if ( $finish === 'MAX_TOKENS' ) {
+				return array( 'error' => 'Response truncated by the model output limit. Try again or switch to a Flash model in plugin settings.' );
+			}
+			if ( $finish !== '' && $finish !== 'STOP' ) {
+				return array( 'error' => 'API: response stopped early (' . sanitize_text_field( $finish ) . ').' );
+			}
+
 			return array( 'error' => 'Invalid JSON response from API.' );
 		}
 
@@ -253,7 +277,7 @@ class CQA_API {
 			. '"one_line":"one sentence max 80 chars"}'
 			. "\n\nCONTENT:\n{$clean}";
 
-		return $this->call( $prompt, 1024, 0.3 );
+		return $this->call( $prompt, 2048, 0.3 );
 	}
 
 	/* ── Fetch available Gemini models ────────────────────── */

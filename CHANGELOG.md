@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.3] - 2026-12-02
+
+### Fixed
+- TL;DR Generator intermittently failing with "Invalid JSON response from API": its output
+  limit was raised from 1024 to 2048 tokens, so longer summaries are no longer cut mid-JSON.
+- Pro models (e.g. `gemini-2.5-pro`) no longer receive `thinkingBudget: 0`, which they reject;
+  they get extra output room instead, so thinking tokens do not truncate the answer.
+
+### Changed
+- All requests now set `responseMimeType: application/json`, so Gemini returns well-formed JSON
+  without markdown fences.
+- Clearer error messages: truncated responses (`MAX_TOKENS`), blocked prompts and other early
+  stops are reported explicitly instead of the generic "Invalid JSON response from API".
+- Cost tracking now includes thinking tokens (`thoughtsTokenCount`).
+
 ## [1.5.2] - 2026-05-27
 
 ### Fixed
